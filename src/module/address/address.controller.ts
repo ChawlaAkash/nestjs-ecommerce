@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  ForbiddenException,
   Get,
   HttpCode,
   HttpStatus,
@@ -26,6 +27,12 @@ import { ResolveCoordinatesDto } from './dto/resolve-coordinates.dto';
 import { JwtAuthGuard } from '../auth/guards/access-token.guard';
 import { CurrentUser } from '../auth/decorator/current-user.decorator';
 import { PaginationDto } from 'src/common/dto/pagination.dto';
+import { AddressOwnerType } from '@prisma/client';
+
+interface AuthenticatedUser {
+  userId: string;
+  role: string;
+}
 
 @ApiTags('Address')
 @ApiBearerAuth()
@@ -33,6 +40,20 @@ import { PaginationDto } from 'src/common/dto/pagination.dto';
 @Controller('address')
 export class AddressController {
   constructor(private readonly addressService: AddressService) {}
+
+  private resolveOwnerTypeFromRole(role: string): AddressOwnerType {
+    const normalizedRole = role?.toUpperCase();
+
+    if (normalizedRole === 'USER') {
+      return AddressOwnerType.USER;
+    }
+
+    if (normalizedRole === 'SELLER') {
+      return AddressOwnerType.SELLER;
+    }
+
+    throw new ForbiddenException('Authenticated role cannot create addresses.');
+  }
 
   /**
    * POST /address/preview
@@ -65,11 +86,7 @@ export class AddressController {
     },
   })
   @ApiUnauthorizedResponse({ description: 'Invalid or expired token' })
-  async preview(
-    @Body() dto: CreateAddressDto,
-    @CurrentUser('userId') userId: string,
-  ) {
-    dto.ownerId = userId;
+  async preview(@Body() dto: CreateAddressDto) {
     return this.addressService.preview(dto);
   }
 
@@ -97,11 +114,13 @@ export class AddressController {
   @ApiUnauthorizedResponse({ description: 'Invalid or expired token' })
   async confirm(
     @Body() dto: CreateAddressDto,
-    @CurrentUser('userId') userId: string,
+    @CurrentUser() user: AuthenticatedUser,
   ) {
-    dto.ownerId = userId;
-
-    return this.addressService.confirm(dto);
+    return this.addressService.confirm(
+      dto,
+      user.userId,
+      this.resolveOwnerTypeFromRole(user.role),
+    );
   }
 
   /**

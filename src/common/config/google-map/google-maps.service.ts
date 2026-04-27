@@ -1,4 +1,9 @@
-import { Injectable, InternalServerErrorException } from '@nestjs/common';
+import {
+  Injectable,
+  InternalServerErrorException,
+  Logger,
+  OnModuleInit,
+} from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 
 export interface Coordinates {
@@ -32,19 +37,73 @@ export interface ReverseGeocodeResult {
  * an address, and to resolve an address when a user pins a map location.
  */
 @Injectable()
-export class GoogleMapsService {
-  private readonly apiKey: string;
+export class GoogleMapsService implements OnModuleInit {
+  private readonly logger = new Logger(GoogleMapsService.name);
+  private readonly apiKey: string | null;
   private readonly geocodingBaseUrl: string;
 
   constructor(private readonly configService: ConfigService) {
     const key = this.configService.get<string>('GOOGLE_MAPS_API_KEY');
-    if (!key) {
-      throw new Error('GOOGLE_MAPS_API_KEY is not defined in environment');
-    }
-    this.apiKey = key;
+    this.apiKey = key?.trim() || null;
     this.geocodingBaseUrl =
       this.configService.get<string>('GOOGLE_MAPS_GEOCODING_BASE_URL') ||
       'https://maps.googleapis.com/maps/api/geocode/json';
+  }
+
+  async onModuleInit(): Promise<void> {
+    if (!this.apiKey) {
+      this.logger.error(
+        'Google Maps API key is missing (GOOGLE_MAPS_API_KEY).',
+      );
+      return;
+    }
+
+    const isConnected = await this.verifyConnection();
+    if (isConnected) {
+      this.logger.log('Google Maps API connected successfully.');
+      return;
+    }
+
+    this.logger.error('Google Maps API is not connected.');
+  }
+
+  private async verifyConnection(): Promise<boolean> {
+    try {
+      const url = new URL(this.geocodingBaseUrl);
+      url.searchParams.set('latlng', '0,0');
+      url.searchParams.set('key', this.apiKey as string);
+
+      const response = await fetch(url.toString());
+      if (!response.ok) {
+        return false;
+      }
+
+      const data = (await response.json()) as { status?: string };
+      if (!data.status) {
+        return false;
+      }
+
+      const disconnectedStatuses = new Set([
+        'REQUEST_DENIED',
+        'INVALID_REQUEST',
+        'OVER_DAILY_LIMIT',
+        'OVER_QUERY_LIMIT',
+      ]);
+
+      return !disconnectedStatuses.has(data.status);
+    } catch {
+      return false;
+    }
+  }
+
+  private ensureApiKey(): string {
+    if (!this.apiKey) {
+      throw new InternalServerErrorException(
+        'Google Maps API key is missing. Please set GOOGLE_MAPS_API_KEY.',
+      );
+    }
+
+    return this.apiKey;
   }
 
   /**
@@ -57,9 +116,10 @@ export class GoogleMapsService {
    *   // store coords.latitude and coords.longitude in the DB
    */
   async geocodeAddress(address: string): Promise<GeocodeResult> {
+    const apiKey = this.ensureApiKey();
     const url = new URL(this.geocodingBaseUrl);
     url.searchParams.set('address', address);
-    url.searchParams.set('key', this.apiKey);
+    url.searchParams.set('key', apiKey);
 
     const response = await fetch(url.toString());
 
@@ -105,12 +165,13 @@ export class GoogleMapsService {
   async reverseGeocode(
     coordinates: Coordinates,
   ): Promise<ReverseGeocodeResult> {
+    const apiKey = this.ensureApiKey();
     const url = new URL(this.geocodingBaseUrl);
     url.searchParams.set(
       'latlng',
       `${coordinates.latitude},${coordinates.longitude}`,
     );
-    url.searchParams.set('key', this.apiKey);
+    url.searchParams.set('key', apiKey);
 
     const response = await fetch(url.toString());
 

@@ -1,5 +1,5 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { AddressOwnerType, AddressType } from '@prisma/client';
+import { AddressType } from '@prisma/client';
 import { Type } from 'class-transformer';
 import {
   IsBoolean,
@@ -15,31 +15,6 @@ import { RequiredString } from 'src/common/helpers/validation/RequiredString.val
 import { REGEX } from '../../../common/constant/regex';
 
 export class CreateAddressDto {
-  @ApiProperty({
-    description: 'Type of entity that owns this address',
-    enum: AddressOwnerType,
-    example: AddressOwnerType.USER,
-    required: true,
-  })
-  @IsEnum(AddressOwnerType, {
-    message: i18nValidationMessage('validation.invalid', {
-      field: 'Owner Type',
-    }),
-  })
-  ownerType!: AddressOwnerType;
-
-  @ApiProperty({
-    description: 'Owner id (UUID)',
-    example: 'cf84f0e4-3fc2-4cd7-97ec-2b6326fd4c75',
-    required: true,
-  })
-  @IsUUID('4', {
-    message: i18nValidationMessage('validation.invalid', {
-      field: 'Owner ID',
-    }),
-  })
-  ownerId!: string;
-
   @ApiPropertyOptional({
     description: 'Address type',
     enum: AddressType,

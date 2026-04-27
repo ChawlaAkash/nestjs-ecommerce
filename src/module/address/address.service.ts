@@ -1,8 +1,9 @@
 import { DatabaseService } from './../../common/database/database.service';
 import { Injectable, NotFoundException } from '@nestjs/common';
-import { GoogleMapsService } from '../../common/config/google-map/google-maps.service';
+import { OpenCageService } from '../../common/config/opencage/opencage.service';
 import { CreateAddressDto } from './dto/create-address.dto';
 import { PaginationDto } from 'src/common/dto/pagination.dto';
+import { AddressOwnerType } from '@prisma/client';
 import {
   PaginatedResponseDto,
   PaginationMetaDto,
@@ -11,7 +12,7 @@ import {
 @Injectable()
 export class AddressService {
   constructor(
-    private readonly googleMapsService: GoogleMapsService,
+    private readonly openCageService: OpenCageService,
     private readonly databaseService: DatabaseService,
   ) {}
 
@@ -184,50 +185,35 @@ export class AddressService {
    * Nothing is saved to the database at this point.
    */
   async preview(dto: CreateAddressDto) {
-    let latitude = dto.latitude;
-    let longitude = dto.longitude;
+    const city = await this.databaseService.city.findUnique({
+      where: { id: dto.cityId },
+      include: {
+        state: true,
+        country: true,
+      },
+    });
 
-    if (latitude === undefined || longitude === undefined) {
-      // Fetch city → state → country so we can build a precise address string.
-      // A vague string like "221B Baker St, 395001, India" gives poor accuracy.
-      // A full string like "221B Baker St, Surat, Gujarat, India" is far better.
-      const city = await this.databaseService.city.findUnique({
-        where: { id: dto.cityId },
-        include: {
-          state: true,
-          country: true,
-        },
-      });
-
-      if (!city) {
-        throw new NotFoundException(`City with id "${dto.cityId}" not found`);
-      }
-
-      // Build the most complete address string possible for accurate geocoding.
-      // Order matters — Google prefers street → locality → region → postal → country
-      const addressString = [
-        dto.addressLine1,
-        dto.addressLine2,
-        dto.landmark,
-        city.name, // e.g. "Surat"
-        city.state.name, // e.g. "Gujarat"
-        dto.pincode, // e.g. "395001"
-        city.country.name, // e.g. "India"
-      ]
-        .filter(Boolean)
-        .join(', ');
-
-      const coords = await this.googleMapsService.geocodeAddress(addressString);
-      latitude = coords.latitude;
-      longitude = coords.longitude;
+    if (!city) {
+      throw new NotFoundException(`City with id "${dto.cityId}" not found`);
     }
+
+    const geocodeResult = await this.openCageService.geocodeAddress(dto, city);
+    const latitude = geocodeResult.latitude;
+    const longitude = geocodeResult.longitude;
 
     // Google Maps URL with a marker at the resolved pin
     const mapUrl = `https://www.google.com/maps?q=${latitude},${longitude}&z=17&markers=${latitude},${longitude}`;
 
     return {
       // Echo the full dto back so the frontend can pass it unchanged to /confirm
-      address: { ...dto, latitude, longitude },
+      address: {
+        ...dto,
+        latitude,
+        longitude,
+        formattedAddress: geocodeResult.formattedAddress,
+        confidence: geocodeResult.confidence,
+        queryUsed: geocodeResult.queryUsed,
+      },
       mapUrl,
     };
   }
@@ -238,11 +224,15 @@ export class AddressService {
    * Called after the user has verified the map pin. Saves the address
    * (with confirmed lat/lng) to the database.
    */
-  async confirm(dto: CreateAddressDto) {
+  async confirm(
+    dto: CreateAddressDto,
+    ownerId: string,
+    ownerType: AddressOwnerType,
+  ) {
     return this.databaseService.address.create({
       data: {
-        ownerType: dto.ownerType,
-        ownerId: dto.ownerId,
+        ownerType,
+        ownerId,
         addressType: dto.addressType,
         isDefault: dto.isDefault ?? false,
         label: dto.label,
@@ -264,6 +254,6 @@ export class AddressService {
    * Returns a formatted address string to pre-fill address form fields.
    */
   async resolveCoordinates(latitude: number, longitude: number) {
-    return this.googleMapsService.reverseGeocode({ latitude, longitude });
+    return this.openCageService.reverseGeocode({ latitude, longitude });
   }
 }

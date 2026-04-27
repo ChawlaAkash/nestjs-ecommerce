@@ -1,10 +1,10 @@
 import { Module } from '@nestjs/common';
 import { AddressService } from './address.service';
 import { AddressController } from './address.controller';
-import { GoogleMapsModule } from '../../common/config/google-map/google-maps.module';
+import { OpenCageModule } from '../../common/config/opencage/opencage.module';
 
 @Module({
-  imports: [GoogleMapsModule], // ← add this
+  imports: [OpenCageModule],
   controllers: [AddressController],
   providers: [AddressService],
 })
